@@ -1,0 +1,377 @@
+{
+  "name": "B14_ETL_Student_Data",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        0,
+        -320
+      ],
+      "id": "03c522f8-f707-4e65-9f11-c30d7a53ba76",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -736,
+        -320
+      ],
+      "id": "141a34f9-c80f-463a-8a3d-d1a79189c56b",
+      "name": "Click"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "",
+          "cachedResultUrl": ""
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        -576,
+        -320
+      ],
+      "id": "94d3f05d-a6c1-46ac-939a-6c50886f2a8e",
+      "name": "Download \"student.csv\" from Drive"
+    },
+    {
+      "parameters": {
+        "options": {
+          "headerRow": true
+        }
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        -384,
+        -320
+      ],
+      "id": "ab851d3d-d419-4ada-ba25-d67390dfa833",
+      "name": "Extract from File in JSON"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fa9c1812-db68-4aba-ab0d-ed812ef37781",
+              "name": "Email",
+              "value": "={{ $json.Email.trim().toLowerCase() }}",
+              "type": "string"
+            },
+            {
+              "id": "0467a035-6f2a-4111-a1a8-d4e258016e2c",
+              "name": "",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -192,
+        -320
+      ],
+      "id": "bfcbfe45-1c4a-46ca-905e-7b6f0a078421",
+      "name": "Email is converted to lower case"
+    },
+    {
+      "parameters": {
+        "jsCode": "const toTitleCase = (s) =>\n  String(s || '')\n    .trim()\n    .toLowerCase()\n    .replace(/\\b\\w+/g, (w) => w[0].toUpperCase() + w.slice(1));\n\n// Converts YYYY-MM-DD, DD-MM-YYYY, or MM-DD-YYYY into dd/MM/YYYY\nconst toDDMMYYYY = (raw) => {\n  const s = String(raw || '').trim();\n  const m = s.match(/^(\\d{2,4})[/-](\\d{1,2})[/-](\\d{2,4})$/);\n  if (!m) return null;\n\n  let day, month, year;\n\n  if (m[1].length === 4) {\n    // YYYY-MM-DD\n    year = Number(m[1]);\n    month = Number(m[2]);\n    day = Number(m[3]);\n  } else {\n    // DD-MM-YYYY vs MM-DD-YYYY (default to DD/MM when first <= 12)\n    const a = Number(m[1]);\n    const b = Number(m[2]);\n    year = Number(m[3]);\n    if (b > 12 && a <= 12) {\n      month = a;\n      day = b;\n    } else {\n      day = a;\n      month = b;\n    }\n  }\n\n  // Reject impossible dates like 32/13/2025 or Feb 30\n  const check = new Date(Date.UTC(year, month - 1, day));\n  if (\n    check.getUTCFullYear() !== year ||\n    check.getUTCMonth() !== month - 1 ||\n    check.getUTCDate() !== day\n  ) {\n    return null;\n  }\n\n  const dd = String(day).padStart(2, '0');\n  const mm = String(month).padStart(2, '0');\n  return `${dd}/${mm}/${year}`;\n};\n\nconst allowedCourses = new Set(['Python', 'Data Science', 'Machine Learning']);\nconst courseAliases = {\n  ml: 'Machine Learning',\n  'machine learning': 'Machine Learning',\n  python: 'Python',\n  'data science': 'Data Science',\n};\nconst feeAliases = { y: 'Yes', yes: 'Yes', n: 'No', no: 'No' };\nconst seenIds = new Set();\n\nreturn $input.all().map((item) => {\n  const r = item.json || {};\n  const reasons = [];\n\n  // Student_ID: uppercase + non-empty + unique\n  const studentId = String(r.Student_ID ?? r.student_id ?? '').trim().toUpperCase();\n  if (!studentId) reasons.push('Missing Student_ID');\n  else if (seenIds.has(studentId)) reasons.push('Duplicate Student_ID');\n  else seenIds.add(studentId);\n\n  // Name: Title Case + letters/spaces only\n  const name = toTitleCase(r.Name ?? r.name ?? '');\n  if (!name) reasons.push('Missing Name');\n  else if (!/^[A-Za-z ]+$/.test(name)) reasons.push('Invalid Name characters');\n\n  // Email: lowercase + basic check\n  const email = String(r.Email ?? r.email ?? '').trim().toLowerCase();\n  if (!email || !email.includes('@') || !email.endsWith('.com')) reasons.push('Invalid Email');\n\n  // Phone: exact 10 digits\n  const phone = String(r.Phone ?? r.phone ?? '').replace(/\\D/g, '');\n  if (phone.length !== 10) reasons.push('Phone must be 10 digits');\n\n  // Course: map ML -> Machine Learning + allowlist\n  const rawCourse = String(r.Course ?? r.course ?? '').trim();\n  const course = courseAliases[rawCourse.toLowerCase()] || toTitleCase(rawCourse);\n  if (!allowedCourses.has(course)) reasons.push('Invalid Course');\n\n  // Fee_Paid: normalize y/yes/n/no -> Yes/No\n  const rawFee = String(r.Fee_Paid ?? r.fee_paid ?? '').trim().toLowerCase();\n  const feePaid = feeAliases[rawFee] || '';\n  if (!feePaid) reasons.push('Invalid Fee_Paid');\n\n  // City: trim + Title Case\n  const city = toTitleCase(r.City ?? r.city ?? '');\n  if (!city) reasons.push('Missing City');\n\n  // Enrolled_Date: dd/MM/YYYY\n  const rawDate = String(r.Enrolled_Date ?? r.enrolled_date ?? '').trim();\n  const enrolledDate = toDDMMYYYY(rawDate);\n  if (!enrolledDate) reasons.push('Invalid Enrolled_Date');\n\n  return {\n    json: {\n      Student_ID: studentId,\n      Name: name,\n      Email: email,\n      Phone: phone,\n      Course: course,\n      Fee_Paid: feePaid,\n      City: city,\n      Enrolled_Date: enrolledDate || rawDate,\n      reason: reasons.join('; '),\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        160,
+        -160
+      ],
+      "id": "90c53495-3627-49b2-9d85-c888cfb1b0f3",
+      "name": "Clean the Data"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2a974fc2-7a25-4af2-8787-b346c0ff846a",
+              "leftValue": "={{ $json.reason }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "ignoreCase": true
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        224,
+        -416
+      ],
+      "id": "74fd08a8-6425-4144-94c8-4392bd16086d",
+      "name": "If-Valid records"
+    },
+    {
+      "parameters": {
+        "options": {
+          "headerRow": true
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        592,
+        -608
+      ],
+      "id": "4dba3b11-3650-4d0b-9d3f-e1925416fee4",
+      "name": "students_clean.csv"
+    },
+    {
+      "parameters": {
+        "includeOtherFields": true,
+        "include": "except",
+        "excludeFields": "reason",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        400,
+        -608
+      ],
+      "id": "6ed9cfce-5182-4940-aaf4-1038c01432dc",
+      "name": "Remove the field \"Reason\""
+    },
+    {
+      "parameters": {
+        "options": {
+          "headerRow": true
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        608,
+        -400
+      ],
+      "id": "6e47efbb-b830-44bc-a802-5d70d422468e",
+      "name": "dropped_records.csv"
+    },
+    {
+      "parameters": {
+        "name": "students_clean",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "root",
+          "cachedResultName": "/ (Root folder)"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        816,
+        -608
+      ],
+      "id": "079a739c-46f2-4628-8ba4-84741732b6b5",
+      "name": "Upload clean file"
+    },
+    {
+      "parameters": {
+        "name": "dropped_records",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "root",
+          "cachedResultName": "/ (Root folder)"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        832,
+        -400
+      ],
+      "id": "9d440c76-2793-475b-9a2d-71c1bac2b4bb",
+      "name": "Upload dropped file"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "If-Valid records",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Clean the Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Click": {
+      "main": [
+        [
+          {
+            "node": "Download \"student.csv\" from Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download \"student.csv\" from Drive": {
+      "main": [
+        [
+          {
+            "node": "Extract from File in JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File in JSON": {
+      "main": [
+        [
+          {
+            "node": "Email is converted to lower case",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email is converted to lower case": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean the Data": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If-Valid records": {
+      "main": [
+        [
+          {
+            "node": "Remove the field \"Reason\"",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "dropped_records.csv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove the field \"Reason\"": {
+      "main": [
+        [
+          {
+            "node": "students_clean.csv",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "students_clean.csv": {
+      "main": [
+        [
+          {
+            "node": "Upload clean file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "dropped_records.csv": {
+      "main": [
+        [
+          {
+            "node": "Upload dropped file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
