@@ -1,0 +1,184 @@
+{
+  "name": "B14_GoogleSheets_to_Gmail",
+  "nodes": [
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_DOCUMENT_ID",
+          "mode": "list",
+          "cachedResultName": "YOUR_DOCUMENT_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 542833503,
+          "mode": "list",
+          "cachedResultName": "students_clean"
+        },
+        "filtersUI": {
+          "values": []
+        },
+        "options": {
+          "outputFormatting": {
+            "values": {
+              "general": "FORMATTED_VALUE",
+              "date": "FORMATTED_STRING"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        -432,
+        -64
+      ],
+      "id": "3bb5addd-ad4d-48b2-9321-37006e610672",
+      "name": "Get row(s) in sheet"
+    },
+    {
+      "parameters": {
+        "sendTo": "user@example.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        272,
+        -80
+      ],
+      "id": "eae6d7a4-bb26-44d0-aa4e-6feec36a15a6",
+      "name": "Send a message",
+      "webhookId": "7c5fecad-8527-46c6-a33a-cb70b03309d1"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -656,
+        -64
+      ],
+      "id": "c35d0d0a-b99a-4c66-ac64-793115ece1f6",
+      "name": "Click Here"
+    },
+    {
+      "parameters": {
+        "jsCode": "const allItems = $input.all();\nconst firstJson = (allItems[0] && allItems[0].json) || {};\n\nconst escapeHtml = (value) =>\n  String(value ?? \"N/A\")\n    .replace(/&/g, \"&amp;\")\n    .replace(/</g, \"&lt;\")\n    .replace(/>/g, \"&gt;\")\n    .replace(/\"/g, \"&quot;\");\n\nlet students = [];\n\n// 1. If an array of student objects already exists, use it directly\nif (Array.isArray(firstJson.students) && firstJson.students.length > 0) {\n  students = firstJson.students;\n} else {\n  // 2. Otherwise parse numbered summary lines from body/text\n  const rawBody = firstJson.body ?? firstJson.text ?? \"\";\n  const lines = String(rawBody).replace(/\\\\n/g, \"\\n\").split(\"\\n\");\n  const pattern =\n    /^\\d+\\.\\s+\\[([^\\]]+)\\]\\s+(.+?)\\s+[—–-]\\s+(.+?)\\s+\\(Fee Paid:\\s*(.+?)\\)$/;\n\n  for (const line of lines) {\n    const match = line.trim().match(pattern);\n    if (match) {\n      students.push({\n        Student_ID: match[1].trim(),\n        Name: match[2].trim(),\n        Course: match[3].trim(),\n        Fee_Paid: match[4].trim(),\n      });\n    }\n  }\n}\n\n// 3. Fallback if incoming items are raw Google Sheets rows (Student_ID / Name)\nif (\n  students.length === 0 &&\n  allItems.some((i) => i.json && (i.json.Student_ID || i.json.Name))\n) {\n  students = allItems\n    .map((i) => i.json)\n    .filter((r) => r && (r.Student_ID || r.Name))\n    .map((r) => ({\n      Student_ID: r.Student_ID || \"N/A\",\n      Name: r.Name || \"N/A\",\n      Course: r.Course || \"N/A\",\n      Fee_Paid: r.Fee_Paid || \"N/A\",\n    }));\n}\n\nconst tableRows = students\n  .map(\n    (row, index) => `\n    <tr>\n      <td style=\"padding:8px;border:1px solid #d0d7de;text-align:center;\">${index + 1}</td>\n      <td style=\"padding:8px;border:1px solid #d0d7de;\">${escapeHtml(row.Student_ID)}</td>\n      <td style=\"padding:8px;border:1px solid #d0d7de;\">${escapeHtml(row.Name)}</td>\n      <td style=\"padding:8px;border:1px solid #d0d7de;\">${escapeHtml(row.Course)}</td>\n      <td style=\"padding:8px;border:1px solid #d0d7de;text-align:right;\">${escapeHtml(row.Fee_Paid)}</td>\n    </tr>\n  `,\n  )\n  .join(\"\");\n\nconst subject =\n  firstJson.subject ||\n  `Student Fee Summary (${students.length} record${students.length === 1 ? \"\" : \"s\"})`;\n\nconst htmlBody = students.length\n  ? `\n    <div style=\"font-family:Arial,sans-serif;font-size:14px;color:#1f2328;\">\n      <p>Hello,</p>\n      <p>Here is the latest summary of Student Data:</p>\n      <table style=\"border-collapse:collapse;width:100%;max-width:720px;font-size:13px;\">\n        <thead>\n          <tr style=\"background-color:#f6f8fa;\">\n            <th style=\"padding:8px;border:1px solid #d0d7de;text-align:center;\">#</th>\n            <th style=\"padding:8px;border:1px solid #d0d7de;text-align:left;\">Student ID</th>\n            <th style=\"padding:8px;border:1px solid #d0d7de;text-align:left;\">Name</th>\n            <th style=\"padding:8px;border:1px solid #d0d7de;text-align:left;\">Course</th>\n            <th style=\"padding:8px;border:1px solid #d0d7de;text-align:right;\">Fee Paid</th>\n          </tr>\n        </thead>\n        <tbody>${tableRows}</tbody>\n      </table>\n      <p style=\"margin-top:16px;\">Best regards,<br>Bakkiyasri</p>\n    </div>\n  `.trim()\n  : \"<p>No student rows matched the expected format.</p>\";\n\n// Always return 1 item so Gmail sends a single summary email\nreturn [\n  { json: { subject, body: htmlBody, students, rowCount: students.length } },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        32,
+        -80
+      ],
+      "id": "c42b9b1f-d808-4dee-a639-eeeaf99924c1",
+      "name": "Create an email content"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "1008941e-d893-43fd-8425-2f9835352b16",
+              "leftValue": "={{ $json.Student_ID }}{{ $json.row_number }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "95bc56be-3a00-4e31-9a9b-20c5faf44659",
+              "leftValue": "",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -224,
+        -64
+      ],
+      "id": "f9cc1a8c-82d7-407f-b03d-1a45428f1b5f",
+      "name": "If-Records not empty"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "If-Records not empty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Click Here": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create an email content": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If-Records not empty": {
+      "main": [
+        [
+          {
+            "node": "Create an email content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}

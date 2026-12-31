@@ -1,0 +1,253 @@
+{
+  "name": "B14_Slack_Recipe_Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "trigger": [
+          "message"
+        ],
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_CHANNEL_ID",
+          "mode": "list",
+          "cachedResultName": "YOUR_CHANNEL_ID"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1840,
+        -112
+      ],
+      "id": "53a3686f-9296-4df2-9cd7-c4d9690b1f1d",
+      "name": "Enter Dish Name",
+      "webhookId": "c98d1141-9ca2-487c-8459-97e2c619aea5"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d2041670-7f10-4622-817d-0921867858a9",
+              "name": "Dish",
+              "value": "={{ $json.blocks[0].elements[0].elements[0].text }}",
+              "type": "string"
+            },
+            {
+              "id": "3d5cc158-96ff-4ce6-87e5-304312cd9e00",
+              "name": "Channel",
+              "value": "={{ $json.channel }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -1456,
+        -128
+      ],
+      "id": "8e682422-3c04-4b20-b5de-3995356ad2ca",
+      "name": "Fetch the Dish and Channel"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=List the main ingredients and approximate quantities needed to make \"{{ $json.Dish }}\".\nReturn a clear bulleted list with approximate quantities.\nKeep it short and practical. If the recipe name is unclear,\nask the user to rephrase it.",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -1280,
+        -128
+      ],
+      "id": "b8836777-5978-47d9-a341-d8a78cf3dd5a",
+      "name": "LLM - Generates Recipe"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "builtInTools": {
+          "webSearch": {
+            "searchContextSize": "medium"
+          }
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -1280,
+        48
+      ],
+      "id": "3cde1dda-612a-48ce-a8d2-d15bc9f8a9ad",
+      "name": "OpenAI Chat Model"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_CHANNEL_ID",
+          "mode": "list",
+          "cachedResultName": "YOUR_CHANNEL_ID"
+        },
+        "text": "={{ $json.ingredients_only }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        -736,
+        -128
+      ],
+      "id": "7a07741e-7ef7-42aa-98ab-22e35ef98948",
+      "name": "Send a message",
+      "webhookId": "8c9c4beb-db79-47eb-87bb-86a4f164778a"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\n// Grab channel_id from Step 2's Edit Fields node if available\nlet fallbackChannelId = '';\ntry {\n  fallbackChannelId = $('Edit Fields').first()?.json?.channel_id || '';\n} catch (err) {\n  fallbackChannelId = '';\n}\n\nreturn items.map((item) => {\n  const rawText = String(item.json?.text ?? '');\n\n  // Convert literal \\n sequences to real newlines and normalize CRLF\n  const formattedText = rawText\n    .replace(/\\r\\n/g, '\\n')\n    .replace(/\\\\n/g, '\\n')\n    .trim();\n\n  // Optional: keep only the bulleted ingredient lines (removes intro/outro sentences)\n  const bulletLines = formattedText\n    .split('\\n')\n    .map((line) => line.trim())\n    .filter((line) => line.startsWith('- ') || line.startsWith('* '));\n\n  const cleanIngredients =\n    bulletLines.length > 0 ? bulletLines.join('\\n') : formattedText;\n\n  return {\n    json: {\n      channel_id: item.json?.channel_id || fallbackChannelId,\n      recipe_text: formattedText,\n      ingredients_only: cleanIngredients,\n    },\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -928,
+        -128
+      ],
+      "id": "34d9f6dd-d275-4c50-ad5c-f354b1198800",
+      "name": "Clean the format"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "aab5f224-b548-40ae-8c76-9fb5c3521fbc",
+              "leftValue": "={{ $json.client_msg_id }}",
+              "rightValue": "=",
+              "operator": {
+                "type": "boolean",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "ignoreCase": true
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -1664,
+        -112
+      ],
+      "id": "6745a92a-f8b6-4457-80a9-124b94ea8258",
+      "name": "If-user Message"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Enter Dish Name": {
+      "main": [
+        [
+          {
+            "node": "If-user Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch the Dish and Channel": {
+      "main": [
+        [
+          {
+            "node": "LLM - Generates Recipe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "LLM - Generates Recipe",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM - Generates Recipe": {
+      "main": [
+        [
+          {
+            "node": "Clean the format",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean the format": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If-user Message": {
+      "main": [
+        [
+          {
+            "node": "Fetch the Dish and Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
